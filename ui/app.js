@@ -12,6 +12,7 @@ let bridgePort = 47878;
 let downloads = [];
 let ytdlpInstalled = false;
 let ffmpegFound = false;
+let toolsReady = false;
 let filter = "all";
 const selected = new Set();
 let lastClicked = null;
@@ -302,21 +303,48 @@ $("#rows").addEventListener("contextmenu", (e) => {
     if (k === "folder") invoke("open_folder", { id: d.id });
     if (k === "stop") selDownloads().forEach((x) => invoke("pause", { id: x.id }));
     if (k === "resume") selDownloads().forEach(resumeOne);
-    if (k === "copy") navigator.clipboard.writeText(d.url).then(() => toast(T.copy_url + " ✓", "ok", 1500));
+    if (k === "copy") Promise.resolve(writeClipboard(d.url)).then(() => toast(T.copy_url + " ✓", "ok", 1500));
     if (k === "delete") deleteDialog();
   };
 });
 document.addEventListener("click", (e) => { if (!e.target.closest("#ctx")) $("#ctx").classList.add("hidden"); });
+
+/* Copy / cut / paste / select-all in text boxes. Uses the key position
+   (e.code), so it works with the Arabic keyboard layout too. */
+const readClipboard = () => (TAURI ? invoke("read_clipboard") : navigator.clipboard.readText()).catch(() => "");
+const writeClipboard = (t) => (TAURI ? invoke("write_clipboard", { text: t }) : navigator.clipboard.writeText(t));
+document.addEventListener("keydown", async (e) => {
+  const el = e.target;
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  if (!(el instanceof HTMLInputElement && /^(text|number|search|url|)$/.test(el.type)) && !(el instanceof HTMLTextAreaElement)) return;
+  const sel = () => el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0);
+  if (e.code === "KeyV") {
+    e.preventDefault();
+    const text = (await readClipboard()).replace(/\r?\n/g, " ").trim();
+    if (!text) return;
+    if (el.type === "number") { el.value = text; }
+    else el.setRangeText(text, el.selectionStart ?? el.value.length, el.selectionEnd ?? el.value.length, "end");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  } else if (e.code === "KeyC" && sel()) {
+    e.preventDefault(); writeClipboard(sel());
+  } else if (e.code === "KeyX" && sel()) {
+    e.preventDefault(); writeClipboard(sel());
+    el.setRangeText("", el.selectionStart, el.selectionEnd, "end");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  } else if (e.code === "KeyA") {
+    e.preventDefault(); el.select();
+  }
+}, true);
 document.addEventListener("keydown", (e) => {
   if (dialogOpen) { if (e.key === "Escape" && !$("#dialog").classList.contains("terms")) closeDialog(); return; }
   if (e.key === "Delete" && selected.size) deleteDialog();
-  if (e.key === "a" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); visible().forEach((d) => selected.add(d.id)); render(); }
-  if (e.key === "v" && (e.ctrlKey || e.metaKey)) navigator.clipboard.readText().then((t) => /^https?:\/\//i.test(t.trim()) && addUrlDialog(t.trim())).catch(() => {});
+  if (e.code === "KeyA" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); visible().forEach((d) => selected.add(d.id)); render(); }
+  if (e.code === "KeyV" && (e.ctrlKey || e.metaKey)) readClipboard().then((t) => /^https?:\/\//i.test(t.trim()) && addUrlDialog(t.trim()));
 });
 
 function openFile(d) { invoke("open_file", { id: d.id }).catch((e) => toast(String(e), "bad")); }
 function resumeOne(d) {
-  if (d.kind === "video" && !ytdlpInstalled) { ytdlpDialog(() => invoke("resume", { id: d.id })); return; }
+  if (d.kind === "video" && !toolsReady) { ytdlpDialog(() => invoke("resume", { id: d.id })); return; }
   invoke("resume", { id: d.id });
 }
 
@@ -325,7 +353,7 @@ $("#toolbar").addEventListener("click", (e) => {
   const b = e.target.closest(".tb");
   if (!b || b.disabled) return;
   const a = b.dataset.act;
-  if (a === "add") addUrlDialog("");
+  if (a === "add") readClipboard().then((t) => addUrlDialog(/^https?:\/\/\S+$/i.test(t.trim()) ? t.trim() : ""));
   if (a === "resume") selDownloads().filter((d) => d.status === "paused" || d.status === "failed").forEach(resumeOne);
   if (a === "stop") selDownloads().forEach((d) => invoke("pause", { id: d.id }));
   if (a === "stop_all") invoke("pause_all");
@@ -335,7 +363,7 @@ $("#toolbar").addEventListener("click", (e) => {
   if (a === "video") videoDialog("");
   if (a === "scheduler") schedulerDialog();
   if (a === "options") settingsDialog();
-  if (a === "browser") showDialog(`<h2>${T.ext_title}</h2><div class="note" style="font-size:13px">${T.ext_body}</div><div class="foot"><button class="btn primary" data-close>${T.ok}</button></div>`);
+  if (a === "browser") browserDialog();
 });
 
 /* ---------- dialogs ---------- */
@@ -371,6 +399,9 @@ function errorText(err) {
 }
 function isBlocked(err) { return err && typeof err === "object" && err.kind === "blocked"; }
 
+/* Pages on these sites are videos, not files: they go to the video downloader. */
+const VIDEO_SITES = /^https?:\/\/([a-z0-9-]+\.)*(youtube\.com|youtu\.be|youtube-nocookie\.com|facebook\.com|fb\.watch|instagram\.com|tiktok\.com|twitter\.com|x\.com|vimeo\.com|dailymotion\.com|dai\.ly|twitch\.tv|reddit\.com|soundcloud\.com|rumble\.com|bilibili\.com)(\/|$)/i;
+
 function addUrlDialog(prefill) {
   showDialog(`<h2>${T.add_url}</h2>
     <div class="field"><label>${T.enter_url}</label><input type="text" id="u" class="ltr" value="${esc(prefill)}" placeholder="https://"></div>
@@ -380,7 +411,8 @@ function addUrlDialog(prefill) {
       const url = $("#u", dlg).value.trim();
       if (!/^https?:\/\//i.test(url)) { $("#msg", dlg).textContent = T.invalid_url; return; }
       closeDialog();
-      fileDialog({ url });
+      if (VIDEO_SITES.test(url)) videoDialog(url, true);
+      else fileDialog({ url });
     };
     $("#go", dlg).onclick = go;
     $("#u", dlg).onkeydown = (e) => e.key === "Enter" && go();
@@ -410,6 +442,7 @@ function fileDialog(request) {
       $("#start", dlg).focus();
     } catch (err) {
       if (isBlocked(err)) { closeDialog(); blockedDialog(errorText(err)); return; }
+      if (errorText(err) === "IS_WEBPAGE") { closeDialog(); videoDialog(request.url, true); return; }
       $("#fi", dlg).innerHTML = `<div class="note st-failed">${esc(errorText(err))}</div><div class="info"><div>${T.url}</div><div class="ltr">${esc(request.url)}</div></div>`;
       $("#ff", dlg).innerHTML = `<button class="btn" data-close>${T.close}</button><button class="btn primary" id="rt">${T.retry}</button>`;
       $("#ff [data-close]", dlg).onclick = closeDialog;
@@ -423,52 +456,75 @@ async function pickFolder(current) {
   try { return await TAURI.dialog.open({ directory: true, defaultPath: current || undefined }); } catch { return null; }
 }
 
+let toolsDone = null;
 function ytdlpDialog(then) {
-  showDialog(`<h2>${T.video}</h2><div class="note" style="font-size:13px">${T.ytdlp_missing}</div><div id="ym"></div>
+  showDialog(`<h2>${T.tools_title}</h2><div class="note" style="font-size:13px">${T.tools_body}</div>
+    <div id="ym"></div><div class="bar hidden" id="yb" style="margin-top:8px"><i style="width:0%"></i></div>
     <div class="foot"><button class="btn" data-close>${T.cancel}</button><button class="btn primary" id="yi">${T.ytdlp_install}</button></div>`, "", (dlg) => {
     $("#yi", dlg).onclick = async () => {
       $("#yi", dlg).disabled = true;
+      $("#yb", dlg).classList.remove("hidden");
       $("#ym", dlg).innerHTML = `<span class="spinner"></span> ${T.ytdlp_installing}`;
+      toolsDone = (p) => {
+        const label = p.step === "extract" ? T.tools_extract : p.step === "ffmpeg" ? "ffmpeg" : "yt-dlp";
+        const pc = p.total ? (p.done / p.total) * 100 : 100;
+        $("#ym", dlg) && ($("#ym", dlg).innerHTML = `<span class="spinner"></span> ${label}: <span class="ltr">${fmtSize(p.done)}${p.total ? " / " + fmtSize(p.total) : ""}</span>`);
+        $("#yb i", dlg) && ($("#yb i", dlg).style.width = pc + "%");
+      };
       try {
-        await invoke("install_ytdlp");
-        ytdlpInstalled = true;
+        await invoke("install_video_tools");
+        ytdlpInstalled = toolsReady = true;
+        toolsDone = null;
         closeDialog();
         toast(T.ytdlp_ok, "ok");
         then && then();
       } catch (e) {
+        toolsDone = null;
         $("#ym", dlg).innerHTML = `<span class="st-failed">${esc(errorText(e))}</span>`;
         $("#yi", dlg).disabled = false;
+        $("#yi", dlg).textContent = T.retry;
       }
     };
   });
 }
 
+const qualityLabel = (h) => `${h}p` + (h >= 2160 ? " · 4K" : h >= 1440 ? " · 2K" : h >= 1080 ? " · Full HD" : h >= 720 ? " · HD" : "");
+const STD_HEIGHTS = [2160, 1440, 1080, 720, 480, 360];
+function qualityOptions(heights) {
+  const hs = heights && heights.length ? heights : STD_HEIGHTS;
+  const top = heights && heights.length ? `: ${heights[0]}p` : "";
+  return `<option value="best">${T.q_best}${top}</option>` + hs.map((h) => `<option value="${h}">${qualityLabel(h)}</option>`).join("") + `<option value="audio">${T.q_audio}</option>`;
+}
+function pickDefaultQuality(heights) {
+  const want = settings.video_format;
+  if (want === "best" || want === "audio" || !heights || !heights.length) return want;
+  const h = +want;
+  return String(heights.find((x) => x <= h) || heights[heights.length - 1]);
+}
+
 function videoDialog(pageUrl, auto = false) {
   showDialog(`<h2>${T.video_title}</h2>
     <div class="field"><label>${T.video_page}</label><input type="text" id="vu" class="ltr" value="${esc(pageUrl)}" placeholder="https://"></div>
-    <div class="field"><label>${T.quality}</label><select id="vq"><option value="best">${T.q_best}</option><option value="audio">${T.q_audio}</option></select></div>
-    ${ffmpegFound ? "" : `<div class="note">${T.no_ffmpeg}</div>`}
     <div class="note">${T.pl_hint}</div>
     <div id="vm"></div>
     <div class="foot"><button class="btn" data-close>${T.cancel}</button><button class="btn primary" id="vn">${T.next}</button></div>`, "", (dlg) => {
-    $("#vq", dlg).value = settings.video_format;
     const go = async () => {
       const url = $("#vu", dlg).value.trim();
-      const format = $("#vq", dlg).value;
+      const format = settings.video_format;
       if (!/^https?:\/\//i.test(url)) { $("#vm", dlg).textContent = T.invalid_url; return; }
-      if (!ytdlpInstalled) { closeDialog(); ytdlpDialog(() => videoDialog(url, true)); return; }
+      if (!toolsReady) { closeDialog(); ytdlpDialog(() => videoDialog(url, true)); return; }
       $("#vn", dlg).disabled = true;
       $("#vm", dlg).innerHTML = `<span class="spinner"></span> ${T.pl_reading}`;
       try {
         const probe = await invoke("inspect_video", { pageUrl: url });
         closeDialog();
         if (probe.is_playlist) playlistDialog(url, probe, format);
-        else singleVideoDialog(probe.entries[0], format);
+        else singleVideoDialog(probe.entries[0], probe.heights);
       } catch (err) {
         $("#vn", dlg).disabled = false;
         if (isBlocked(err)) { closeDialog(); blockedDialog(errorText(err)); return; }
         if (errorText(err) === "YTDLP_MISSING") { closeDialog(); ytdlpDialog(() => videoDialog(url, true)); return; }
-        $("#vm", dlg).innerHTML = `<span class="st-failed">${esc(errorText(err))}</span>`;
+        $("#vm", dlg).innerHTML = `<span class="st-failed">${T.read_failed}<br><span class="ltr">${esc(errorText(err))}</span></span>`;
       }
     };
     $("#vn", dlg).onclick = go;
@@ -488,12 +544,14 @@ async function addVideos(items, format, folder, start) {
   }
 }
 
-function singleVideoDialog(entry, format) {
+function singleVideoDialog(entry, heights) {
   showDialog(`<h2>${T.video_title}</h2>
-    <div class="info"><div>${T.file_name}</div><div>${esc(entry.title)}</div><div>${T.url}</div><div class="ltr">${esc(entry.url)}</div>
-    <div>${T.quality}</div><div>${format === "audio" ? T.q_audio : T.q_best}</div></div>
+    <div class="info"><div>${T.file_name}</div><div>${esc(entry.title)}</div><div>${T.url}</div><div class="ltr">${esc(entry.url)}</div></div>
+    <div class="field"><label>${T.quality}</label><select id="sq">${qualityOptions(heights)}</select></div>
     <div class="foot"><button class="btn" data-close>${T.cancel}</button><button class="btn" id="sl">${T.download_later}</button><button class="btn primary" id="ss">${T.start_download}</button></div>`, "", (dlg) => {
-    const add = (start) => { closeDialog(); addVideos([{ url: entry.url, title: entry.title }], format, null, start); };
+    $("#sq", dlg).value = pickDefaultQuality(heights);
+    if (!$("#sq", dlg).value) $("#sq", dlg).value = "best";
+    const add = (start) => { const q = $("#sq", dlg).value; closeDialog(); addVideos([{ url: entry.url, title: entry.title }], q, null, start); };
     $("#ss", dlg).onclick = () => add(true);
     $("#sl", dlg).onclick = () => add(false);
   });
@@ -510,13 +568,14 @@ function playlistDialog(sourceUrl, probe, format) {
   showDialog(`<h2>${T.pl_title}</h2>
     <div class="pl-head"><b>${esc(probe.title || T.pl_untitled)}</b><span class="muted">${entries.length} ${T.pl_videos}</span></div>
     <div class="row pl-tools"><button class="btn small" id="pa">${T.pl_all}</button><button class="btn small" id="pn">${T.pl_none}</button>
-      <span class="grow"></span><select id="pq" style="width:auto"><option value="best">${T.q_best}</option><option value="audio">${T.q_audio}</option></select></div>
+      <span class="grow"></span><label class="muted" style="margin:0 6px">${T.quality}</label><select id="pq" style="width:auto">${qualityOptions(null)}</select></div>
     <div class="pl-list" id="pl">${rows}</div>
     <label class="check"><input type="checkbox" id="pf" checked> ${T.pl_folder}</label>
     ${entries.some((e) => e.blocked) ? `<div class="note st-failed">${T.pl_blocked_note}</div>` : ""}
     <div class="foot">${single ? `<button class="btn" id="p1">${T.pl_only_this}</button><span class="grow"></span>` : ""}
       <button class="btn" data-close>${T.cancel}</button><button class="btn" id="pl8">${T.download_later}</button><button class="btn primary" id="ps"></button></div>`, "wide", (dlg) => {
     $("#pq", dlg).value = format;
+    if (!$("#pq", dlg).value) $("#pq", dlg).value = "best";
     const boxes = [...dlg.querySelectorAll("#pl input[type=checkbox]")];
     const chosen = () => boxes.filter((b) => b.checked && !b.disabled).map((b) => entries[+b.dataset.i]);
     const update = () => {
@@ -547,6 +606,37 @@ function playlistDialog(sourceUrl, probe, format) {
   });
 }
 
+async function browserDialog() {
+  const list = TAURI ? await invoke("list_browsers") : [];
+  const buttons = list.length
+    ? list.map((b) => `<button class="btn browser-btn" data-b="${b.id}">${esc(b.name)}</button>`).join("")
+    : `<div class="note">${T.ext_none}</div>`;
+  showDialog(`<h2>${T.ext_title}</h2><p>${T.ext_intro}</p><div class="browser-list">${buttons}</div>
+    <div class="foot"><button class="btn" id="eo">${T.ext_folder}</button><span class="grow"></span><button class="btn primary" data-close>${T.close}</button></div>`, "", (dlg) => {
+    $("#eo", dlg).onclick = () => invoke("open_extension_folder", { kind: "chromium" }).catch((e) => toast(errorText(e), "bad"));
+    dlg.querySelectorAll("[data-b]").forEach((btn) => (btn.onclick = async () => {
+      try {
+        const r = await invoke("setup_extension", { browser: btn.dataset.b });
+        closeDialog();
+        extensionStepsDialog(r);
+      } catch (e) { toast(errorText(e), "bad"); }
+    }));
+  });
+}
+
+function extensionStepsDialog(r) {
+  const steps = r.kind === "firefox" ? T.ext_steps_firefox : T.ext_steps_chromium;
+  showDialog(`<h2>${T.ext_title}: ${esc(r.name)}</h2>
+    <p>${r.opened ? T.ext_opened : T.ext_open_yourself}</p>
+    <ol class="steps">${steps.map((x) => `<li>${x}</li>`).join("")}</ol>
+    <div class="field"><label>${T.ext_path}</label><div class="row"><input type="text" class="ltr" readonly value="${esc(r.path)}"><button class="btn" id="ec">${T.ext_copy}</button></div></div>
+    <div class="note">${T.ext_copied}</div>
+    ${r.kind === "firefox" ? `<div class="note">${T.ext_firefox_note}</div>` : ""}
+    <div class="foot"><button class="btn primary" data-close>${T.ok}</button></div>`, "", (dlg) => {
+    $("#ec", dlg).onclick = () => Promise.resolve(writeClipboard(r.path)).then(() => toast(T.ext_copy + " ✓", "ok", 1500));
+  });
+}
+
 function deleteDialog() {
   const s = selDownloads();
   if (!s.length) return;
@@ -572,7 +662,7 @@ function settingsDialog() {
       <div class="field"><label>${T.s_connections}</label><input type="number" id="sn" min="1" max="32" value="${s.connections}"></div>
       <div class="field"><label>${T.s_concurrent}</label><input type="number" id="sm" min="1" max="10" value="${s.max_concurrent}"></div>
       <div class="field"><label>${T.s_speed}</label><input type="number" id="sl" min="0" value="${s.speed_limit_kb}"></div>
-      <div class="field"><label>${T.s_video}</label><select id="sv"><option value="best">${T.q_best}</option><option value="audio">${T.q_audio}</option></select></div>
+      <div class="field"><label>${T.s_video}</label><select id="sv">${qualityOptions(null)}</select></div>
       <div class="field"><label>${T.s_language}</label><select id="sg"><option value="ar">العربية</option><option value="en">English</option></select></div>
     </div>
     <label class="check"><input type="checkbox" id="sa" ${s.ask_before_download ? "checked" : ""}> ${T.s_ask}</label>
@@ -642,7 +732,7 @@ async function handlePending() {
   if (!settings || !settings.accepted_terms) return;
   const items = await invoke("take_pending");
   for (const p of items) {
-    if (p.kind === "video") videoDialog(p.request.page_url || p.request.url, ytdlpInstalled);
+    if (p.kind === "video") videoDialog(p.request.page_url || p.request.url, true);
     else fileDialog(p.request);
   }
 }
@@ -654,6 +744,7 @@ async function poll() {
     downloads = snap.downloads;
     ytdlpInstalled = snap.ytdlp_installed;
     ffmpegFound = snap.ffmpeg_found;
+    toolsReady = snap.tools_ready;
     if (snap.pending > 0 && !dialogOpen) handlePending();
     render();
   } catch (e) { console.error(e); }
@@ -669,6 +760,7 @@ async function init() {
   applyLang();
   listen("pending", () => { if (!dialogOpen) handlePending(); });
   listen("blocked", (e) => blockedDialog(e.payload));
+  listen("tools_progress", (e) => toolsDone && toolsDone(e.payload));
   listen("scheduler", (e) => {
     if (e.payload === "shutdown") {
       showDialog(`<h2>${T.sched_title}</h2><p>${T.shutdown_soon}</p><div class="foot"><button class="btn primary" id="sx">${T.shutdown_cancel}</button></div>`, "", (dlg) => {

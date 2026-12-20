@@ -150,3 +150,7 @@ td.ltr { text-align: end; }
 .dialog .pl-row { color: var(--text); font-size: 13px; }
 .dialog .note.st-failed { color: var(--bad); }
 .dialog .pl-tools select { padding: 5px 10px; width: auto; }
+.browser-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.browser-btn { padding: 12px; font-weight: 600; }
+.dialog ol.steps { line-height: 1.9; padding-inline-start: 22px; }
+.bar.hidden { display: none; }

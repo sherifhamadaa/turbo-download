@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
-use turbo_engine::video::{find_ffmpeg, probe_video_url, ytdlp_download_url, ytdlp_file_name, VideoProbe};
+use turbo_engine::video::{find_ffmpeg, probe_video_url, ytdlp_file_name, VideoProbe};
 use turbo_engine::{AddError, AddRequest, DownloadView, ProbeInfo};
 
 type St<'a> = State<'a, Arc<AppState>>;
@@ -15,6 +15,7 @@ pub struct Snapshot {
     downloads: Vec<DownloadView>,
     ytdlp_installed: bool,
     ffmpeg_found: bool,
+    tools_ready: bool,
     pending: usize,
 }
 
@@ -24,6 +25,7 @@ pub fn snapshot(st: St) -> Snapshot {
         downloads: st.mgr.list(),
         ytdlp_installed: st.tools_dir.join(ytdlp_file_name()).exists(),
         ffmpeg_found: find_ffmpeg(&st.tools_dir).is_some(),
+        tools_ready: crate::tools::tools_ready(&st),
         pending: st.pending.lock().unwrap().len(),
     }
 }
@@ -212,32 +214,55 @@ pub fn open_folder(app: tauri::AppHandle, st: St, id: Option<String>) -> Result<
     }
 }
 
-/// Downloads yt-dlp (the video page engine) into the app's tools folder.
+/// Downloads yt-dlp and (on Windows) ffmpeg into the app's tools folder.
 #[tauri::command]
-pub async fn install_ytdlp(st: St<'_>) -> Result<(), String> {
-    let client = st.mgr.client();
-    let resp = client
-        .get(ytdlp_download_url())
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .error_for_status()
-        .map_err(|e| e.to_string())?;
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.len() < 1_000_000 {
-        return Err("download incomplete".into());
-    }
-    tokio::fs::create_dir_all(&st.tools_dir).await.map_err(|e| e.to_string())?;
-    let path = st.tools_dir.join(ytdlp_file_name());
-    let tmp = path.with_extension("download");
-    tokio::fs::write(&tmp, &bytes).await.map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
-    }
-    tokio::fs::rename(&tmp, &path).await.map_err(|e| e.to_string())?;
-    Ok(())
+pub async fn install_video_tools(app: tauri::AppHandle, st: St<'_>) -> Result<(), String> {
+    crate::tools::install(app, st.inner().clone()).await
+}
+
+#[tauri::command]
+pub fn read_clipboard(app: tauri::AppHandle) -> String {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    app.clipboard().read_text().unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn write_clipboard(app: tauri::AppHandle, text: String) {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let _ = app.clipboard().write_text(text);
+}
+
+#[tauri::command]
+pub fn list_browsers() -> Vec<crate::browsers::Browser> {
+    crate::browsers::detect()
+}
+
+#[derive(Serialize)]
+pub struct ExtensionSetup {
+    path: String,
+    kind: String,
+    name: String,
+    opened: bool,
+}
+
+/// Puts the extension in a fixed folder, copies that folder's path and opens
+/// the browser on its extensions page.
+#[tauri::command]
+pub fn setup_extension(app: tauri::AppHandle, st: St, browser: String) -> Result<ExtensionSetup, String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let b = crate::browsers::detect().into_iter().find(|b| b.id == browser).ok_or("browser not found")?;
+    let dir = crate::browsers::prepare(&st.bundled_extension, &st.data_dir, b.kind)?;
+    let shown = if b.kind == "firefox" { dir.join("manifest.json") } else { dir.clone() };
+    let path = shown.to_string_lossy().to_string();
+    let _ = app.clipboard().write_text(path.clone());
+    let opened = crate::browsers::open_extensions_page(&b).is_ok();
+    Ok(ExtensionSetup { path, kind: b.kind.into(), name: b.name.into(), opened })
+}
+
+#[tauri::command]
+pub fn open_extension_folder(app: tauri::AppHandle, st: St, kind: String) -> Result<(), String> {
+    let dir = crate::browsers::prepare(&st.bundled_extension, &st.data_dir, &kind)?;
+    app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -146,6 +146,9 @@ impl Manager {
             .collect();
         self.check_allowed(&pre, req.file_name.as_deref()).await?;
         let info = probe::probe(&self.inner.client, req).await.map_err(AddError::Network)?;
+        if info.content_type.as_deref().is_some_and(|c| c.to_ascii_lowercase().starts_with("text/html")) {
+            return Err(AddError::Invalid("IS_WEBPAGE".into()));
+        }
         self.check_allowed(&[info.final_url.as_str()], Some(&info.file_name)).await?;
         Ok(info)
     }

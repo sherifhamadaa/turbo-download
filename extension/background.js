@@ -1,4 +1,5 @@
-importScripts("filter.js");
+// Chrome loads filter.js here; Firefox loads it from the manifest.
+if (typeof importScripts === "function") importScripts("filter.js");
 
 const API = "http://127.0.0.1:47878";
 const BLOCK_MSG = "تم منع هذا التحميل: المصدر مصنّف كمحتوى إباحي. البرنامج لا يسمح بتحميل هذا النوع من المحتوى.";

@@ -54,12 +54,7 @@ pub fn find_ffmpeg(tools_dir: &Path) -> Option<PathBuf> {
 }
 
 pub async fn run_video(job: VideoJob, mut on_event: impl FnMut(VideoEvent)) -> Outcome {
-    let format = match (job.format.as_str(), job.ffmpeg.is_some()) {
-        ("audio", _) => "ba[ext=m4a]/ba/b",
-        (_, true) => "bv*+ba/b",
-        // Without ffmpeg only files that already hold sound and picture together.
-        (_, false) => "b",
-    };
+    let (format, sort) = format_args(&job.format, job.ffmpeg.is_some());
     let mut cmd = Command::new(&job.ytdlp);
     cmd.arg("--newline")
         .arg("--no-playlist")
@@ -68,7 +63,11 @@ pub async fn run_video(job: VideoJob, mut on_event: impl FnMut(VideoEvent)) -> O
         .arg("--progress")
         .arg("--continue")
         .arg("-f")
-        .arg(format)
+        .arg(&format)
+        .arg("-S")
+        .arg(&sort)
+        .arg("--merge-output-format")
+        .arg("mp4")
         .arg("-P")
         .arg(&job.save_dir)
         .arg("-o")
@@ -138,6 +137,21 @@ pub async fn run_video(job: VideoJob, mut on_event: impl FnMut(VideoEvent)) -> O
     }
 }
 
+/// "best", "audio" or a height such as "1080" -> yt-dlp format and sort order.
+/// mp4/m4a are preferred at equal quality so the file plays everywhere.
+pub fn format_args(quality: &str, has_ffmpeg: bool) -> (String, String) {
+    if quality == "audio" {
+        return ("ba[ext=m4a]/ba/b".into(), "ext:m4a".into());
+    }
+    let sort = match quality.parse::<u32>() {
+        Ok(h) => format!("res:{h},ext:mp4:m4a"),
+        Err(_) => "res,ext:mp4:m4a".into(),
+    };
+    // Without ffmpeg only files that hold sound and picture together can be used.
+    let format = if has_ffmpeg { "bv*+ba/b" } else { "b" };
+    (format.into(), sort)
+}
+
 fn handle_line(l: &str, job: &VideoJob, on_event: &mut impl FnMut(VideoEvent)) -> Option<Outcome> {
     if let Some(rest) = l.strip_prefix("TDPROG ") {
         let mut it = rest.split_whitespace().map(|s| s.parse::<f64>().ok());
@@ -172,6 +186,8 @@ pub struct VideoProbe {
     pub is_playlist: bool,
     pub title: String,
     pub entries: Vec<PlaylistEntry>,
+    /// Video heights the single video offers, highest first (empty for playlists).
+    pub heights: Vec<u32>,
 }
 
 /// Reads what a link holds without downloading: one video, or the list of
@@ -213,7 +229,21 @@ pub fn parse_probe_json(json: &str, original_url: &str) -> Result<VideoProbe, St
             .unwrap_or(original_url)
             .to_string();
         let blocked = filter::check_text_rules(&title, "video title").is_err();
-        return Ok(VideoProbe { is_playlist: false, title: title.clone(), entries: vec![PlaylistEntry { url, title, blocked }] });
+        let mut heights: Vec<u32> = v
+            .get("formats")
+            .and_then(|f| f.as_array())
+            .map(|fs| {
+                fs.iter()
+                    .filter(|f| f.get("vcodec").and_then(|c| c.as_str()).is_some_and(|c| c != "none"))
+                    .filter_map(|f| f.get("height").and_then(|h| h.as_u64()))
+                    .map(|h| h as u32)
+                    .filter(|&h| h >= 144)
+                    .collect()
+            })
+            .unwrap_or_default();
+        heights.sort_unstable_by(|a, b| b.cmp(a));
+        heights.dedup();
+        return Ok(VideoProbe { is_playlist: false, title: title.clone(), entries: vec![PlaylistEntry { url, title, blocked }], heights });
     }
     let entries = v
         .get("entries")
@@ -242,7 +272,7 @@ pub fn parse_probe_json(json: &str, original_url: &str) -> Result<VideoProbe, St
     if entries.is_empty() {
         return Err("the playlist is empty or private".into());
     }
-    Ok(VideoProbe { is_playlist: true, title, entries })
+    Ok(VideoProbe { is_playlist: true, title, entries, heights: vec![] })
 }
 
 #[cfg(test)]
@@ -265,9 +295,14 @@ mod tests {
 
     #[test]
     fn parses_single_video() {
-        let json = r#"{"id":"aaa","title":"One video","webpage_url":"https://www.youtube.com/watch?v=aaa"}"#;
+        let json = r#"{"id":"aaa","title":"One video","webpage_url":"https://www.youtube.com/watch?v=aaa","formats":[
+            {"vcodec":"none","acodec":"mp4a"},{"vcodec":"avc1","height":360},{"vcodec":"avc1","height":1080},
+            {"vcodec":"vp9","height":1080},{"vcodec":"vp9","height":2160},{"vcodec":"avc1","height":720}]}"#;
         let p = parse_probe_json(json, "https://youtu.be/aaa").unwrap();
         assert!(!p.is_playlist);
+        assert_eq!(p.heights, vec![2160, 1080, 720, 360]);
+        assert_eq!(format_args("720", true), ("bv*+ba/b".to_string(), "res:720,ext:mp4:m4a".to_string()));
+        assert_eq!(format_args("best", false).0, "b");
         assert_eq!(p.entries.len(), 1);
         assert_eq!(p.entries[0].url, "https://www.youtube.com/watch?v=aaa");
     }

@@ -33,6 +33,8 @@ pub struct AppState {
     pub settings: RwLock<AppSettings>,
     pub settings_path: PathBuf,
     pub tools_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub bundled_extension: PathBuf,
     pub pending: Mutex<Vec<Pending>>,
     pub shutdown_scheduled: AtomicBool,
 }

@@ -71,7 +71,7 @@ impl AppSettings {
     pub fn sanitize(&mut self) {
         self.max_concurrent = self.max_concurrent.clamp(1, 10);
         self.connections = self.connections.clamp(1, 32);
-        if !matches!(self.video_format.as_str(), "best" | "audio") {
+        if !matches!(self.video_format.as_str(), "best" | "audio") && self.video_format.parse::<u32>().is_err() {
             self.video_format = "best".into();
         }
         if !matches!(self.language.as_str(), "ar" | "en") {

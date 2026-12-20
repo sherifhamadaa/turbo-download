@@ -1,8 +1,10 @@
 mod bridge;
+mod browsers;
 mod commands;
 mod scheduler;
 mod settings;
 mod state;
+mod tools;
 
 use settings::AppSettings;
 use state::AppState;
@@ -34,6 +36,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
@@ -48,11 +51,19 @@ pub fn run() {
             let cfg = settings.engine_config(&tools_dir);
             let dd = data_dir.clone();
             let mgr = tauri::async_runtime::block_on(async move { Manager::new(&dd, cfg) });
+            let bundled_extension = app
+                .path()
+                .resource_dir()
+                .map(|d| d.join("extension"))
+                .unwrap_or_default();
+            browsers::refresh_installed(&bundled_extension, &data_dir);
             let st = Arc::new(AppState {
                 mgr,
                 settings: RwLock::new(settings),
                 settings_path,
                 tools_dir,
+                data_dir: data_dir.clone(),
+                bundled_extension,
                 pending: Mutex::new(vec![]),
                 shutdown_scheduled: AtomicBool::new(false),
             });
@@ -120,7 +131,12 @@ pub fn run() {
             commands::remove_completed,
             commands::open_file,
             commands::open_folder,
-            commands::install_ytdlp,
+            commands::install_video_tools,
+            commands::read_clipboard,
+            commands::write_clipboard,
+            commands::list_browsers,
+            commands::setup_extension,
+            commands::open_extension_folder,
             commands::cancel_shutdown,
             commands::quit_app,
         ])
