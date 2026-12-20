@@ -1,6 +1,6 @@
 [package]
 name = "turbo-download"
-version = "0.1.0"
+version = "0.2.0"
 description = "Turbo Download - free download manager"
 authors = ["Sherif Hamada"]
 license = "MIT"
@@ -24,3 +24,4 @@ tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = "2.5.5"
 tokio = { version = "1.54.2", features = ["full"] }
 turbo-engine = { path = "../engine" }
+url = "2.5.9"

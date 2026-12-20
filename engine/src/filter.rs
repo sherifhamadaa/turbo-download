@@ -93,18 +93,19 @@ impl ContentFilter {
         if host == "localhost" || host.parse::<std::net::IpAddr>().is_ok() || !host.contains('.') {
             return false;
         }
-        if let Some((blocked, at)) = self.cache.lock().unwrap().get(&host).copied() {
-            if at.elapsed() < Duration::from_secs(6 * 3600) {
+        if let Some((blocked, until)) = self.cache.lock().unwrap().get(&host).copied() {
+            if Instant::now() < until {
                 return blocked;
             }
         }
-        let blocked = match self.query_family_dns(&host).await {
-            Some(b) => b,
+        let (blocked, ttl) = match self.query_family_dns(&host).await {
+            Some(b) => (b, Duration::from_secs(6 * 3600)),
             // Network trouble: the built-in rules have already run, so let it through
-            // rather than breaking every download on networks that block DoH.
-            None => return false,
+            // rather than breaking every download on networks that block DoH. Remember
+            // the failure for a few minutes so a long playlist doesn't wait on each video.
+            None => (false, Duration::from_secs(5 * 60)),
         };
-        self.cache.lock().unwrap().insert(host, (blocked, Instant::now()));
+        self.cache.lock().unwrap().insert(host, (blocked, Instant::now() + ttl));
         blocked
     }
 

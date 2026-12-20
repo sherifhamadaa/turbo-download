@@ -51,6 +51,11 @@ window.I18N = {
     eta_s: "ث", eta_m: "د", eta_h: "س",
     retry: "إعادة المحاولة", added: "تمت الإضافة", invalid_url: "الرابط غير صحيح",
     seg_title: "تقدّم الاتصالات",
+    pl_hint: "تقدر تحط رابط فيديو واحد أو رابط قائمة تشغيل (Playlist) كاملة.",
+    pl_reading: "جاري قراءة الرابط…", pl_title: "قائمة تشغيل", pl_untitled: "بدون عنوان", pl_videos: "فيديو",
+    pl_all: "اختيار الكل", pl_none: "إلغاء الكل", pl_folder: "احفظ الفيديوهات في مجلد باسم القائمة",
+    pl_blocked: "محظور", pl_blocked_note: "الفيديوهات المعلَّمة «محظور» مش هتتحمّل لأنها مصنّفة كمحتوى غير لائق.",
+    pl_only_this: "الفيديو ده بس",
   },
   en: {
     dir: "ltr",
@@ -102,5 +107,10 @@ window.I18N = {
     eta_s: "s", eta_m: "m", eta_h: "h",
     retry: "Retry", added: "Added", invalid_url: "Invalid address",
     seg_title: "Connection progress",
+    pl_hint: "You can paste one video link or a whole playlist link.",
+    pl_reading: "Reading the link…", pl_title: "Playlist", pl_untitled: "Untitled", pl_videos: "videos",
+    pl_all: "Select all", pl_none: "Select none", pl_folder: "Save the videos in a folder named after the playlist",
+    pl_blocked: "Blocked", pl_blocked_note: "Videos marked “Blocked” will not be downloaded because they are classified as inappropriate.",
+    pl_only_this: "Only this video",
   },
 };

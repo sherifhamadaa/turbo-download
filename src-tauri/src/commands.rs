@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
-use turbo_engine::video::{find_ffmpeg, ytdlp_download_url, ytdlp_file_name};
+use turbo_engine::video::{find_ffmpeg, probe_video_url, ytdlp_download_url, ytdlp_file_name, VideoProbe};
 use turbo_engine::{AddError, AddRequest, DownloadView, ProbeInfo};
 
 type St<'a> = State<'a, Arc<AppState>>;
@@ -94,6 +94,65 @@ pub async fn add_video(st: St<'_>, page_url: String, format: String, start: bool
         s.folder_for(if format == "audio" { turbo_engine::Category::Music } else { turbo_engine::Category::Video })
     };
     st.mgr.add_video(page_url, dir, format, start).await
+}
+
+/// One video or a playlist: lists what the link holds before anything downloads.
+#[tauri::command]
+pub async fn inspect_video(st: St<'_>, page_url: String) -> Result<VideoProbe, AddError> {
+    let url = page_url.trim().to_string();
+    if url::Url::parse(&url).map(|u| !matches!(u.scheme(), "http" | "https")).unwrap_or(true) {
+        return Err(AddError::Invalid("الرابط غير صحيح".into()));
+    }
+    st.mgr.check_allowed(&[url.as_str()], None).await?;
+    let ytdlp = st.tools_dir.join(ytdlp_file_name());
+    if !ytdlp.exists() {
+        return Err(AddError::Invalid("YTDLP_MISSING".into()));
+    }
+    let mut probe = probe_video_url(&ytdlp, &url).await.map_err(AddError::Network)?;
+    if !probe.is_playlist && probe.entries.iter().all(|e| e.blocked) {
+        return Err(AddError::Blocked(turbo_engine::filter::BLOCK_MESSAGE_AR.into()));
+    }
+    for e in probe.entries.iter_mut() {
+        if !e.blocked && st.mgr.check_allowed(&[e.url.as_str()], Some(&e.title)).await.is_err() {
+            e.blocked = true;
+        }
+    }
+    Ok(probe)
+}
+
+#[derive(serde::Deserialize)]
+pub struct VideoItem {
+    url: String,
+    title: Option<String>,
+}
+
+/// Adds every chosen video of a playlist as its own download, in a folder
+/// named after the playlist.
+#[tauri::command]
+pub async fn add_videos(
+    st: St<'_>,
+    items: Vec<VideoItem>,
+    format: String,
+    folder: Option<String>,
+    start: bool,
+) -> Result<usize, AddError> {
+    if !st.settings.read().unwrap().accepted_terms {
+        return Err(AddError::Invalid("terms not accepted".into()));
+    }
+    let mut dir = {
+        let s = st.settings.read().unwrap();
+        s.folder_for(if format == "audio" { turbo_engine::Category::Music } else { turbo_engine::Category::Video })
+    };
+    if let Some(f) = folder.filter(|f| !f.trim().is_empty()) {
+        dir = dir.join(turbo_engine::probe::sanitize_file_name(&f));
+    }
+    let mut added = 0;
+    for it in items {
+        if st.mgr.add_video_titled(it.url, it.title, dir.clone(), format.clone(), start).await.is_ok() {
+            added += 1;
+        }
+    }
+    Ok(added)
 }
 
 #[tauri::command]

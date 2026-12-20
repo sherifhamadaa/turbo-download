@@ -159,3 +159,116 @@ fn handle_line(l: &str, job: &VideoJob, on_event: &mut impl FnMut(VideoEvent)) -
     }
     None
 }
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct PlaylistEntry {
+    pub url: String,
+    pub title: String,
+    pub blocked: bool,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct VideoProbe {
+    pub is_playlist: bool,
+    pub title: String,
+    pub entries: Vec<PlaylistEntry>,
+}
+
+/// Reads what a link holds without downloading: one video, or the list of
+/// videos in a playlist.
+pub async fn probe_video_url(ytdlp: &Path, url: &str) -> Result<VideoProbe, String> {
+    let mut cmd = Command::new(ytdlp);
+    cmd.arg("--flat-playlist")
+        .arg("--yes-playlist")
+        .arg("-J")
+        .arg("--no-warnings")
+        .arg("--")
+        .arg(url)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(180), cmd.output())
+        .await
+        .map_err(|_| "reading the link took too long".to_string())?
+        .map_err(|e| format!("cannot start yt-dlp: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or("yt-dlp could not read this link");
+        return Err(line.replace("ERROR: ", ""));
+    }
+    parse_probe_json(&String::from_utf8_lossy(&out.stdout), url)
+}
+
+pub fn parse_probe_json(json: &str, original_url: &str) -> Result<VideoProbe, String> {
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|_| "unexpected answer from yt-dlp".to_string())?;
+    let title = v.get("title").and_then(|t| t.as_str()).unwrap_or("").to_string();
+    let is_playlist = v.get("_type").and_then(|t| t.as_str()) == Some("playlist");
+    if !is_playlist {
+        let url = v
+            .get("webpage_url")
+            .and_then(|u| u.as_str())
+            .unwrap_or(original_url)
+            .to_string();
+        let blocked = filter::check_text_rules(&title, "video title").is_err();
+        return Ok(VideoProbe { is_playlist: false, title: title.clone(), entries: vec![PlaylistEntry { url, title, blocked }] });
+    }
+    let entries = v
+        .get("entries")
+        .and_then(|e| e.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|e| {
+                    let id = e.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                    let url = e
+                        .get("url")
+                        .and_then(|x| x.as_str())
+                        .or_else(|| e.get("webpage_url").and_then(|x| x.as_str()))
+                        .map(|u| u.to_string())
+                        .filter(|u| u.starts_with("http"))
+                        .or_else(|| {
+                            (e.get("ie_key").and_then(|x| x.as_str()) == Some("Youtube") && !id.is_empty())
+                                .then(|| format!("https://www.youtube.com/watch?v={id}"))
+                        })?;
+                    let t = e.get("title").and_then(|x| x.as_str()).unwrap_or(id).to_string();
+                    let blocked = filter::check_text_rules(&t, "video title").is_err() || filter::check_url_rules(&url).is_err();
+                    Some(PlaylistEntry { url, title: t, blocked })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if entries.is_empty() {
+        return Err("the playlist is empty or private".into());
+    }
+    Ok(VideoProbe { is_playlist: true, title, entries })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_youtube_playlist() {
+        let json = r#"{"_type":"playlist","id":"PL1","title":"Rust course","entries":[
+            {"_type":"url","ie_key":"Youtube","id":"aaa","url":"https://www.youtube.com/watch?v=aaa","title":"Lesson 1"},
+            {"_type":"url","ie_key":"Youtube","id":"bbb","url":"bbb","title":"Lesson 2"},
+            {"_type":"url","ie_key":"Youtube","id":"ccc","url":"https://www.youtube.com/watch?v=ccc","title":"hot nsfw clip"}]}"#;
+        let p = parse_probe_json(json, "https://www.youtube.com/playlist?list=PL1").unwrap();
+        assert!(p.is_playlist);
+        assert_eq!(p.title, "Rust course");
+        assert_eq!(p.entries.len(), 3);
+        assert_eq!(p.entries[1].url, "https://www.youtube.com/watch?v=bbb");
+        assert!(!p.entries[0].blocked && p.entries[2].blocked);
+    }
+
+    #[test]
+    fn parses_single_video() {
+        let json = r#"{"id":"aaa","title":"One video","webpage_url":"https://www.youtube.com/watch?v=aaa"}"#;
+        let p = parse_probe_json(json, "https://youtu.be/aaa").unwrap();
+        assert!(!p.is_playlist);
+        assert_eq!(p.entries.len(), 1);
+        assert_eq!(p.entries[0].url, "https://www.youtube.com/watch?v=aaa");
+    }
+}

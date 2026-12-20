@@ -133,3 +133,20 @@ tr.row.sel td { background: var(--sel); }
 .ltr { direction: ltr; unicode-bidi: isolate; }
 td.ltr { text-align: end; }
 [dir=ltr] td.ltr { text-align: start; }
+
+.dialog.wide { width: min(720px, 94vw); }
+.dialog .grow { flex: 1; }
+.pl-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.pl-head b { font-size: 14px; }
+.pl-tools { margin-bottom: 8px; }
+.pl-list { max-height: 330px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.pl-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.pl-row:last-child { border-bottom: 0; }
+.pl-row:hover { background: var(--accent-soft); }
+.pl-row.blocked { opacity: .6; cursor: default; }
+.pl-n { color: var(--muted); min-width: 26px; font-size: 12px; }
+.pl-t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-b { color: var(--bad); font-size: 11px; font-weight: 600; }
+.dialog .pl-row { color: var(--text); font-size: 13px; }
+.dialog .note.st-failed { color: var(--bad); }
+.dialog .pl-tools select { padding: 5px 10px; width: auto; }

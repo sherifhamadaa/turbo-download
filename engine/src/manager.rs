@@ -185,6 +185,18 @@ impl Manager {
     }
 
     pub async fn add_video(&self, page_url: String, save_dir: PathBuf, format: String, start: bool) -> Result<String, AddError> {
+        self.add_video_titled(page_url, None, save_dir, format, start).await
+    }
+
+    /// `title` is shown until yt-dlp reports the real one.
+    pub async fn add_video_titled(
+        &self,
+        page_url: String,
+        title: Option<String>,
+        save_dir: PathBuf,
+        format: String,
+        start: bool,
+    ) -> Result<String, AddError> {
         let parsed = url::Url::parse(page_url.trim()).map_err(|_| AddError::Invalid("الرابط غير صحيح".into()))?;
         self.check_allowed(&[page_url.as_str()], None).await?;
         let host = parsed.host_str().unwrap_or("video").to_string();
@@ -198,7 +210,7 @@ impl Manager {
             referer: None,
             cookies: None,
             user_agent: None,
-            file_name: format!("Video - {host}"),
+            file_name: title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| format!("Video - {host}")),
             save_dir,
             category: if format == "audio" { Category::Music } else { Category::Video },
             total_size: None,

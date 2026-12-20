@@ -443,29 +443,107 @@ function ytdlpDialog(then) {
   });
 }
 
-function videoDialog(pageUrl) {
+function videoDialog(pageUrl, auto = false) {
   showDialog(`<h2>${T.video_title}</h2>
     <div class="field"><label>${T.video_page}</label><input type="text" id="vu" class="ltr" value="${esc(pageUrl)}" placeholder="https://"></div>
     <div class="field"><label>${T.quality}</label><select id="vq"><option value="best">${T.q_best}</option><option value="audio">${T.q_audio}</option></select></div>
     ${ffmpegFound ? "" : `<div class="note">${T.no_ffmpeg}</div>`}
+    <div class="note">${T.pl_hint}</div>
     <div id="vm"></div>
-    <div class="foot"><button class="btn" data-close>${T.cancel}</button><button class="btn" id="vl">${T.download_later}</button><button class="btn primary" id="vs">${T.start_download}</button></div>`, "", (dlg) => {
+    <div class="foot"><button class="btn" data-close>${T.cancel}</button><button class="btn primary" id="vn">${T.next}</button></div>`, "", (dlg) => {
     $("#vq", dlg).value = settings.video_format;
-    const go = async (start) => {
+    const go = async () => {
       const url = $("#vu", dlg).value.trim();
+      const format = $("#vq", dlg).value;
       if (!/^https?:\/\//i.test(url)) { $("#vm", dlg).textContent = T.invalid_url; return; }
+      if (!ytdlpInstalled) { closeDialog(); ytdlpDialog(() => videoDialog(url, true)); return; }
+      $("#vn", dlg).disabled = true;
+      $("#vm", dlg).innerHTML = `<span class="spinner"></span> ${T.pl_reading}`;
       try {
-        await invoke("add_video", { pageUrl: url, format: $("#vq", dlg).value, start: start && ytdlpInstalled });
+        const probe = await invoke("inspect_video", { pageUrl: url });
         closeDialog();
-        filter = "all";
-        if (!ytdlpInstalled) ytdlpDialog(() => { const d = downloads.find((x) => x.url === url); d && invoke("resume", { id: d.id }); });
+        if (probe.is_playlist) playlistDialog(url, probe, format);
+        else singleVideoDialog(probe.entries[0], format);
       } catch (err) {
+        $("#vn", dlg).disabled = false;
         if (isBlocked(err)) { closeDialog(); blockedDialog(errorText(err)); return; }
+        if (errorText(err) === "YTDLP_MISSING") { closeDialog(); ytdlpDialog(() => videoDialog(url, true)); return; }
         $("#vm", dlg).innerHTML = `<span class="st-failed">${esc(errorText(err))}</span>`;
       }
     };
-    $("#vs", dlg).onclick = () => go(true);
-    $("#vl", dlg).onclick = () => go(false);
+    $("#vn", dlg).onclick = go;
+    $("#vu", dlg).onkeydown = (e) => e.key === "Enter" && go();
+    if (auto) go();
+  });
+}
+
+async function addVideos(items, format, folder, start) {
+  try {
+    const n = await invoke("add_videos", { items, format, folder, start });
+    filter = "all";
+    toast(`${T.added}: ${n}`, "ok", 2500);
+  } catch (err) {
+    if (isBlocked(err)) blockedDialog(errorText(err));
+    else toast(errorText(err), "bad");
+  }
+}
+
+function singleVideoDialog(entry, format) {
+  showDialog(`<h2>${T.video_title}</h2>
+    <div class="info"><div>${T.file_name}</div><div>${esc(entry.title)}</div><div>${T.url}</div><div class="ltr">${esc(entry.url)}</div>
+    <div>${T.quality}</div><div>${format === "audio" ? T.q_audio : T.q_best}</div></div>
+    <div class="foot"><button class="btn" data-close>${T.cancel}</button><button class="btn" id="sl">${T.download_later}</button><button class="btn primary" id="ss">${T.start_download}</button></div>`, "", (dlg) => {
+    const add = (start) => { closeDialog(); addVideos([{ url: entry.url, title: entry.title }], format, null, start); };
+    $("#ss", dlg).onclick = () => add(true);
+    $("#sl", dlg).onclick = () => add(false);
+  });
+}
+
+/* All videos of a playlist with a check box each. */
+function playlistDialog(sourceUrl, probe, format) {
+  const entries = probe.entries;
+  const single = /[?&]v=/.test(sourceUrl);
+  const rows = entries.map((e, i) => `<label class="pl-row ${e.blocked ? "blocked" : ""}">
+      <input type="checkbox" data-i="${i}" ${e.blocked ? "disabled" : "checked"}>
+      <span class="pl-n">${i + 1}</span><span class="pl-t" title="${esc(e.title)}">${esc(e.title)}</span>
+      ${e.blocked ? `<span class="pl-b">${T.pl_blocked}</span>` : ""}</label>`).join("");
+  showDialog(`<h2>${T.pl_title}</h2>
+    <div class="pl-head"><b>${esc(probe.title || T.pl_untitled)}</b><span class="muted">${entries.length} ${T.pl_videos}</span></div>
+    <div class="row pl-tools"><button class="btn small" id="pa">${T.pl_all}</button><button class="btn small" id="pn">${T.pl_none}</button>
+      <span class="grow"></span><select id="pq" style="width:auto"><option value="best">${T.q_best}</option><option value="audio">${T.q_audio}</option></select></div>
+    <div class="pl-list" id="pl">${rows}</div>
+    <label class="check"><input type="checkbox" id="pf" checked> ${T.pl_folder}</label>
+    ${entries.some((e) => e.blocked) ? `<div class="note st-failed">${T.pl_blocked_note}</div>` : ""}
+    <div class="foot">${single ? `<button class="btn" id="p1">${T.pl_only_this}</button><span class="grow"></span>` : ""}
+      <button class="btn" data-close>${T.cancel}</button><button class="btn" id="pl8">${T.download_later}</button><button class="btn primary" id="ps"></button></div>`, "wide", (dlg) => {
+    $("#pq", dlg).value = format;
+    const boxes = [...dlg.querySelectorAll("#pl input[type=checkbox]")];
+    const chosen = () => boxes.filter((b) => b.checked && !b.disabled).map((b) => entries[+b.dataset.i]);
+    const update = () => {
+      const n = chosen().length;
+      $("#ps", dlg).textContent = `${T.start_download} (${n})`;
+      $("#ps", dlg).disabled = $("#pl8", dlg).disabled = n === 0;
+    };
+    boxes.forEach((b) => (b.onchange = update));
+    $("#pa", dlg).onclick = () => { boxes.forEach((b) => !b.disabled && (b.checked = true)); update(); };
+    $("#pn", dlg).onclick = () => { boxes.forEach((b) => (b.checked = false)); update(); };
+    const add = (start) => {
+      const items = chosen().map((e) => ({ url: e.url, title: e.title }));
+      const folder = $("#pf", dlg).checked ? probe.title || null : null;
+      const fmt = $("#pq", dlg).value;
+      closeDialog();
+      addVideos(items, fmt, folder, start);
+    };
+    $("#ps", dlg).onclick = () => add(true);
+    $("#pl8", dlg).onclick = () => add(false);
+    if (single) $("#p1", dlg).onclick = () => {
+      const v = new URL(sourceUrl).searchParams.get("v");
+      const e = entries.find((x) => x.url.includes(v)) || { url: sourceUrl, title: "" };
+      const fmt = $("#pq", dlg).value;
+      closeDialog();
+      addVideos([{ url: e.url.split("&list=")[0], title: e.title }], fmt, null, true);
+    };
+    update();
   });
 }
 
@@ -564,7 +642,7 @@ async function handlePending() {
   if (!settings || !settings.accepted_terms) return;
   const items = await invoke("take_pending");
   for (const p of items) {
-    if (p.kind === "video") videoDialog(p.request.page_url || p.request.url);
+    if (p.kind === "video") videoDialog(p.request.page_url || p.request.url, ytdlpInstalled);
     else fileDialog(p.request);
   }
 }

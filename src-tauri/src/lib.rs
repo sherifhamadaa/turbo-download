@@ -109,6 +109,8 @@ pub fn run() {
             commands::inspect,
             commands::add_download,
             commands::add_video,
+            commands::inspect_video,
+            commands::add_videos,
             commands::take_pending,
             commands::pause,
             commands::resume,
