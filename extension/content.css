@@ -1,0 +1,18 @@
+.td-video-btn {
+  position: fixed;
+  z-index: 2147483646;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #1565c0;
+  color: #fff;
+  font: 600 13px "Segoe UI", Tahoma, sans-serif;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  direction: rtl;
+}
+.td-video-btn:hover { background: #0d47a1; }
+.td-video-btn svg { width: 16px; height: 16px; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }

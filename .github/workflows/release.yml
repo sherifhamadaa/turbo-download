@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install the Tauri CLI
+        run: npm ci
+
+      - name: Test the download engine
+        run: cargo test -p turbo-engine
+
+      - name: Package the browser extension
+        shell: pwsh
+        run: Compress-Archive -Path extension/* -DestinationPath turbo-download-extension.zip
+
+      - name: Build the Windows installer and publish the release
+        id: tauri
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: Turbo Download v__VERSION__
+          releaseDraft: false
+          prerelease: false
+          releaseBody: |
+            ## Turbo Download v__VERSION__
+
+            برنامج تحميل مجاني بالكامل ومفتوح المصدر لـ Windows.
+
+            **التثبيت:**
+            1. نزّل ملف `Turbo.Download_..._x64-setup.exe` من الملفات بالأسفل وشغّله.
+            2. لو ظهرت رسالة Windows SmartScreen اضغط **More info** ثم **Run anyway** (البرنامج غير موقّع رقمياً لأنه مجاني).
+            3. نزّل `turbo-download-extension.zip` وثبّته في Chrome أو Edge (الخطوات في ملف README).
+
+            **المزايا:** تحميل متعدد الاتصالات، إيقاف واستكمال، قائمة انتظار، تحديد السرعة، جدولة، التقاط التحميلات من المتصفح، تحميل الفيديو، وفلتر يمنع المحتوى الإباحي.
+
+            ---
+            Free, open-source download manager for Windows. Download the `x64-setup.exe` installer below, and `turbo-download-extension.zip` for Chrome/Edge.
+
+      - name: Attach the browser extension to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "v${{ steps.tauri.outputs.appVersion }}" turbo-download-extension.zip --clobber

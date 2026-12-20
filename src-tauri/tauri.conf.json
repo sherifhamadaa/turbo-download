@@ -1,0 +1,49 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Turbo Download",
+  "version": "0.1.0",
+  "identifier": "com.sherifhamadaa.turbodownload",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Turbo Download",
+        "width": 1120,
+        "height": 690,
+        "minWidth": 860,
+        "minHeight": 500,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Sherif Hamada",
+    "copyright": "MIT License",
+    "category": "Utility",
+    "shortDescription": "Free download manager",
+    "longDescription": "Turbo Download is a free, open-source download manager with multi-connection downloads, pause and resume, browser integration and a built-in adult-content filter.",
+    "licenseFile": "../DISCLAIMER.txt",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico"
+      }
+    }
+  }
+}

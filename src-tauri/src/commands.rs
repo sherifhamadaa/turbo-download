@@ -1,0 +1,192 @@
+use crate::settings::AppSettings;
+use crate::state::{AppState, Pending};
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::State;
+use tauri_plugin_opener::OpenerExt;
+use turbo_engine::video::{find_ffmpeg, ytdlp_download_url, ytdlp_file_name};
+use turbo_engine::{AddError, AddRequest, DownloadView, ProbeInfo};
+
+type St<'a> = State<'a, Arc<AppState>>;
+
+#[derive(Serialize)]
+pub struct Snapshot {
+    downloads: Vec<DownloadView>,
+    ytdlp_installed: bool,
+    ffmpeg_found: bool,
+    pending: usize,
+}
+
+#[tauri::command]
+pub fn snapshot(st: St) -> Snapshot {
+    Snapshot {
+        downloads: st.mgr.list(),
+        ytdlp_installed: st.tools_dir.join(ytdlp_file_name()).exists(),
+        ffmpeg_found: find_ffmpeg(&st.tools_dir).is_some(),
+        pending: st.pending.lock().unwrap().len(),
+    }
+}
+
+#[derive(Serialize)]
+pub struct AppInfo {
+    settings: AppSettings,
+    version: &'static str,
+    bridge_port: u16,
+}
+
+#[tauri::command]
+pub fn app_info(st: St) -> AppInfo {
+    AppInfo { settings: st.settings.read().unwrap().clone(), version: env!("CARGO_PKG_VERSION"), bridge_port: crate::bridge::PORT }
+}
+
+#[tauri::command]
+pub fn save_settings(st: St, settings: AppSettings) -> AppSettings {
+    let mut s = settings;
+    s.accepted_terms = st.settings.read().unwrap().accepted_terms || s.accepted_terms;
+    st.update_settings(s);
+    st.settings.read().unwrap().clone()
+}
+
+#[tauri::command]
+pub fn accept_terms(st: St) {
+    let mut s = st.settings.read().unwrap().clone();
+    s.accepted_terms = true;
+    st.update_settings(s);
+}
+
+#[derive(Serialize)]
+pub struct Inspected {
+    info: ProbeInfo,
+    save_dir: PathBuf,
+}
+
+#[tauri::command]
+pub async fn inspect(st: St<'_>, request: AddRequest) -> Result<Inspected, AddError> {
+    let info = st.mgr.inspect(&request).await?;
+    let save_dir = st.settings.read().unwrap().folder_for(info.category);
+    Ok(Inspected { info, save_dir })
+}
+
+#[tauri::command]
+pub fn add_download(
+    st: St,
+    request: AddRequest,
+    info: ProbeInfo,
+    save_dir: String,
+    file_name: Option<String>,
+    start: bool,
+) -> Result<String, String> {
+    if !st.settings.read().unwrap().accepted_terms {
+        return Err("terms not accepted".into());
+    }
+    let dir = if save_dir.trim().is_empty() { st.settings.read().unwrap().folder_for(info.category) } else { PathBuf::from(save_dir) };
+    Ok(st.mgr.add_file(request, info, dir, file_name, start))
+}
+
+#[tauri::command]
+pub async fn add_video(st: St<'_>, page_url: String, format: String, start: bool) -> Result<String, AddError> {
+    if !st.settings.read().unwrap().accepted_terms {
+        return Err(AddError::Invalid("terms not accepted".into()));
+    }
+    let dir = {
+        let s = st.settings.read().unwrap();
+        s.folder_for(if format == "audio" { turbo_engine::Category::Music } else { turbo_engine::Category::Video })
+    };
+    st.mgr.add_video(page_url, dir, format, start).await
+}
+
+#[tauri::command]
+pub fn take_pending(st: St) -> Vec<Pending> {
+    std::mem::take(&mut *st.pending.lock().unwrap())
+}
+
+#[tauri::command]
+pub fn pause(st: St, id: String) {
+    st.mgr.pause(&id);
+}
+
+#[tauri::command]
+pub fn resume(st: St, id: String) {
+    st.mgr.resume(&id);
+}
+
+#[tauri::command]
+pub fn remove(st: St, id: String, delete_file: bool) {
+    st.mgr.remove(&id, delete_file);
+}
+
+#[tauri::command]
+pub fn pause_all(st: St) {
+    st.mgr.pause_all();
+}
+
+#[tauri::command]
+pub fn resume_all(st: St) {
+    st.mgr.resume_all();
+}
+
+#[tauri::command]
+pub fn remove_completed(st: St) {
+    st.mgr.remove_completed();
+}
+
+#[tauri::command]
+pub fn open_file(app: tauri::AppHandle, st: St, id: String) -> Result<(), String> {
+    let rec = st.mgr.get(&id).ok_or("not found")?;
+    app.opener().open_path(rec.target_path().to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn open_folder(app: tauri::AppHandle, st: St, id: Option<String>) -> Result<(), String> {
+    match id.and_then(|id| st.mgr.get(&id)) {
+        Some(rec) if rec.target_path().exists() => app.opener().reveal_item_in_dir(rec.target_path()).map_err(|e| e.to_string()),
+        Some(rec) => {
+            let _ = std::fs::create_dir_all(&rec.save_dir);
+            app.opener().open_path(rec.save_dir.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+        }
+        None => {
+            let dir = st.settings.read().unwrap().download_dir.clone();
+            let _ = std::fs::create_dir_all(&dir);
+            app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+        }
+    }
+}
+
+/// Downloads yt-dlp (the video page engine) into the app's tools folder.
+#[tauri::command]
+pub async fn install_ytdlp(st: St<'_>) -> Result<(), String> {
+    let client = st.mgr.client();
+    let resp = client
+        .get(ytdlp_download_url())
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?;
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    if bytes.len() < 1_000_000 {
+        return Err("download incomplete".into());
+    }
+    tokio::fs::create_dir_all(&st.tools_dir).await.map_err(|e| e.to_string())?;
+    let path = st.tools_dir.join(ytdlp_file_name());
+    let tmp = path.with_extension("download");
+    tokio::fs::write(&tmp, &bytes).await.map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    }
+    tokio::fs::rename(&tmp, &path).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_shutdown(st: St) {
+    crate::scheduler::cancel_shutdown(&st);
+}
+
+#[tauri::command]
+pub fn quit_app(app: tauri::AppHandle, st: St) {
+    crate::quit(&app, &st);
+}

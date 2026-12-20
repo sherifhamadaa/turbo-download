@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Turbo Download</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="toolbar" id="toolbar">
+    <div class="brand"><img src="logo.png" alt="" /><span>Turbo Download</span></div>
+    <button class="tb" data-act="add" data-i18n-title="add_url"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="add_url"></span></button>
+    <button class="tb" data-act="resume" data-i18n-title="resume"><svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg><span data-i18n="resume"></span></button>
+    <button class="tb" data-act="stop" data-i18n-title="stop"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg><span data-i18n="stop"></span></button>
+    <button class="tb" data-act="stop_all" data-i18n-title="stop_all"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><span data-i18n="stop_all"></span></button>
+    <button class="tb" data-act="resume_all" data-i18n-title="resume_all"><svg viewBox="0 0 24 24"><path d="M4 5l8 7-8 7zM12 5l8 7-8 7z"/></svg><span data-i18n="resume_all"></span></button>
+    <button class="tb" data-act="delete" data-i18n-title="delete"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg><span data-i18n="delete"></span></button>
+    <button class="tb" data-act="delete_completed" data-i18n-title="delete_completed"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg><span data-i18n="delete_completed"></span></button>
+    <span class="sep"></span>
+    <button class="tb" data-act="video" data-i18n-title="video"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg><span data-i18n="video"></span></button>
+    <button class="tb" data-act="scheduler" data-i18n-title="scheduler"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span data-i18n="scheduler"></span></button>
+    <button class="tb" data-act="options" data-i18n-title="options"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg><span data-i18n="options"></span></button>
+    <button class="tb" data-act="browser" data-i18n-title="browser"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg><span data-i18n="browser"></span></button>
+  </header>
+
+  <div class="main">
+    <nav class="sidebar" id="sidebar"></nav>
+    <section class="content">
+      <div class="table-wrap">
+        <table class="list">
+          <thead><tr>
+            <th class="c-name" data-i18n="col_name"></th>
+            <th class="c-size" data-i18n="col_size"></th>
+            <th class="c-status" data-i18n="col_status"></th>
+            <th class="c-eta" data-i18n="col_eta"></th>
+            <th class="c-speed" data-i18n="col_speed"></th>
+            <th class="c-date" data-i18n="col_date"></th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div class="empty" id="empty" data-i18n="empty"></div>
+      </div>
+      <div class="details hidden" id="details"></div>
+    </section>
+  </div>
+
+  <footer class="statusbar">
+    <span class="shield" data-i18n-title="filter_on"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg><span data-i18n="filter_on"></span></span>
+    <span id="sb-active"></span>
+    <span id="sb-speed"></span>
+    <span class="grow"></span>
+    <span id="sb-bridge" class="muted"></span>
+  </footer>
+
+  <div class="ctx hidden" id="ctx"></div>
+  <div class="toasts" id="toasts"></div>
+  <div class="overlay hidden" id="overlay"><div class="dialog" id="dialog"></div></div>
+
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+﻿Turbo Download - شروط الاستخدام وإبراء الذمة
+=============================================
+
+بسم الله الرحمن الرحيم
+
+هذا البرنامج مجاني بالكامل ومفتوح المصدر، وهو مخصّص لتحميل الملفات المباحة والنافعة فقط.
+
+بتثبيتك لهذا البرنامج واستخدامك له فأنت تُقرّ وتتعهّد بما يلي:
+
+1. ألّا تستخدم البرنامج فيما لا يرضي الله سبحانه وتعالى، ولا في تحميل أو نشر أي محتوى محرّم أو إباحي أو مسيء.
+2. ألّا تستخدمه في تحميل محتوى محمي بحقوق الملكية بدون إذن أصحابه، أو بما يخالف القوانين وشروط المواقع.
+3. أن مسؤولية ما تحمّله تقع عليك وحدك.
+
+البرنامج يمنع تلقائياً تحميل المحتوى الإباحي، ويعرض رسالة توضّح سبب المنع.
+
+مطوّر البرنامج بريء الذمة أمام الله ثم أمام الناس من أي استخدام مخالف لما سبق.
+"وَتَعَاوَنُوا عَلَى الْبِرِّ وَالتَّقْوَىٰ وَلَا تَعَاوَنُوا عَلَى الْإِثْمِ وَالْعُدْوَانِ" (المائدة: 2)
+
+----------------------------------------------------------------
+
+Turbo Download - Terms of Use and Disclaimer
+
+This program is completely free and open source. It is meant for downloading
+permitted, useful files only.
+
+By installing and using this program you agree:
+
+1. Not to use it for anything that displeases God, and not to download or
+   share any forbidden, pornographic or offensive content.
+2. Not to use it to download copyrighted material without the owner's
+   permission, or in breach of the law or of a website's terms.
+3. That you alone are responsible for what you download.
+
+The program automatically blocks adult content and shows a message
+explaining why.
+
+The developer is not responsible for any use that breaks these terms.
+
+Click "I Agree" only if you accept these terms.
