@@ -25,6 +25,7 @@ pub struct VideoJob {
 
 pub enum VideoEvent {
     Title(String),
+    Planned(PathBuf),
     File(PathBuf),
 }
 
@@ -76,6 +77,8 @@ pub async fn run_video(job: VideoJob, mut on_event: impl FnMut(VideoEvent)) -> O
         .arg("download:TDPROG %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s")
         .arg("--print")
         .arg("before_dl:TDTITLE %(title)s")
+        .arg("--print")
+        .arg("before_dl:TDPLAN %(filename)s")
         .arg("--print")
         .arg("after_move:TDFILE %(filepath)s");
     if let Some(ff) = &job.ffmpeg {
@@ -168,6 +171,8 @@ fn handle_line(l: &str, job: &VideoJob, on_event: &mut impl FnMut(VideoEvent)) -
             return Some(Outcome::Failed(format!("BLOCKED: {}", filter::BLOCK_MESSAGE_AR)));
         }
         on_event(VideoEvent::Title(title.to_string()));
+    } else if let Some(path) = l.strip_prefix("TDPLAN ") {
+        on_event(VideoEvent::Planned(PathBuf::from(path)));
     } else if let Some(path) = l.strip_prefix("TDFILE ") {
         on_event(VideoEvent::File(PathBuf::from(path)));
     }

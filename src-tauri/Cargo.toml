@@ -1,6 +1,6 @@
 [package]
 name = "turbo-download"
-version = "0.3.0"
+version = "0.3.1"
 description = "Turbo Download - free download manager"
 authors = ["Sherif Hamada"]
 license = "MIT"

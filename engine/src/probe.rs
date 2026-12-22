@@ -129,7 +129,7 @@ pub fn filename_from_disposition(v: &str) -> Option<String> {
 
 pub fn filename_from_url(u: &str) -> Option<String> {
     let parsed = url::Url::parse(u).ok()?;
-    let last = parsed.path_segments()?.filter(|s| !s.is_empty()).last()?.to_string();
+    let last = parsed.path_segments()?.rfind(|s| !s.is_empty())?.to_string();
     let name = percent_encoding::percent_decode_str(&last).decode_utf8_lossy().to_string();
     if name.is_empty() { None } else { Some(name) }
 }

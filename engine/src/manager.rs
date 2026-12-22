@@ -48,6 +48,9 @@ struct Entry {
     rt: Option<Runtime>,
     speed: f64,
     last_bytes: u64,
+    /// Set when the user removed this download while it was running: `Some(delete_file)`.
+    /// The worker removes the entry and its files when it stops.
+    doomed: Option<bool>,
 }
 
 struct Inner {
@@ -90,7 +93,7 @@ impl Manager {
                 if matches!(rec.status, Status::Downloading) {
                     rec.status = Status::Paused;
                 }
-                Entry { rec, rt: None, speed: 0.0, last_bytes: 0 }
+                Entry { rec, rt: None, speed: 0.0, last_bytes: 0, doomed: None }
             })
             .collect();
         let inner = Arc::new(Inner {
@@ -179,10 +182,11 @@ impl Manager {
             error: None,
             segments: vec![],
             video_format: None,
+            planned_name: None,
             created_at: Utc::now(),
             finished_at: None,
         };
-        entries.push(Entry { rec, rt: None, speed: 0.0, last_bytes: 0 });
+        entries.push(Entry { rec, rt: None, speed: 0.0, last_bytes: 0, doomed: None });
         self.inner.dirty.store(true, Ordering::Relaxed);
         id
     }
@@ -223,10 +227,11 @@ impl Manager {
             error: None,
             segments: vec![],
             video_format: Some(format),
+            planned_name: None,
             created_at: Utc::now(),
             finished_at: None,
         };
-        self.inner.entries.lock().unwrap().push(Entry { rec, rt: None, speed: 0.0, last_bytes: 0 });
+        self.inner.entries.lock().unwrap().push(Entry { rec, rt: None, speed: 0.0, last_bytes: 0, doomed: None });
         self.inner.dirty.store(true, Ordering::Relaxed);
         Ok(id)
     }
@@ -299,30 +304,23 @@ impl Manager {
     }
 
     /// Removes from the list. With `delete_file`, the file on disk goes too.
+    /// A running download is stopped first; its entry and files are removed when the worker has ended.
     pub fn remove(&self, id: &str, delete_file: bool) {
         let removed = {
             let mut entries = self.inner.entries.lock().unwrap();
             let Some(i) = entries.iter().position(|e| e.rec.id == id) else { return };
-            let e = entries.remove(i);
-            if let Some(rt) = &e.rt {
+            if let Some(rt) = &entries[i].rt {
                 rt.cancel.cancel();
+                entries[i].doomed = Some(delete_file);
+                None
+            } else {
+                Some(entries.remove(i).rec)
             }
-            e.rec
         };
         self.inner.dirty.store(true, Ordering::Relaxed);
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(800)).await;
-            if removed.kind == Kind::File {
-                if removed.status != Status::Completed || delete_file {
-                    let _ = tokio::fs::remove_file(removed.part_path()).await;
-                }
-                if delete_file && removed.status == Status::Completed {
-                    let _ = tokio::fs::remove_file(removed.target_path()).await;
-                }
-            } else if delete_file && removed.status == Status::Completed {
-                let _ = tokio::fs::remove_file(removed.target_path()).await;
-            }
-        });
+        if let Some(rec) = removed {
+            delete_files(&rec, delete_file);
+        }
     }
 
     pub fn remove_completed(&self) {
@@ -412,7 +410,7 @@ impl Manager {
                 running > 0
             };
             self.inner.queue_idle_flag.store(!any_running, Ordering::Relaxed);
-            if self.inner.dirty.load(Ordering::Relaxed) || (any_running && tick % 6 == 0) {
+            if self.inner.dirty.load(Ordering::Relaxed) || (any_running && tick.is_multiple_of(6)) {
                 self.save_now();
             }
         }
@@ -424,7 +422,8 @@ impl Manager {
             Kind::Video => self.run_video(&rec, cancel, progress.clone()).await,
         };
         let mut entries = self.inner.entries.lock().unwrap();
-        let Some(e) = entries.iter_mut().find(|e| e.rec.id == rec.id) else { return };
+        let Some(i) = entries.iter().position(|e| e.rec.id == rec.id) else { return };
+        let e = &mut entries[i];
         e.rec.downloaded = progress.downloaded.load(Ordering::Relaxed);
         if e.rec.kind == Kind::File {
             e.rec.segments = progress.segments();
@@ -452,6 +451,11 @@ impl Manager {
                 e.rec.status = Status::Failed;
                 e.rec.error = Some(msg);
             }
+        }
+        if let Some(delete_file) = e.doomed {
+            let removed = entries.remove(i).rec;
+            drop(entries);
+            delete_files(&removed, delete_file);
         }
         self.inner.dirty.store(true, Ordering::Relaxed);
     }
@@ -513,6 +517,9 @@ impl Manager {
             if let Some(e) = entries.iter_mut().find(|e| e.rec.id == id) {
                 match ev {
                     VideoEvent::Title(t) => e.rec.file_name = t,
+                    VideoEvent::Planned(p) => {
+                        e.rec.planned_name = p.file_name().map(|n| n.to_string_lossy().to_string());
+                    }
                     VideoEvent::File(p) => {
                         if let Some(n) = p.file_name() {
                             e.rec.file_name = n.to_string_lossy().to_string();
@@ -534,6 +541,26 @@ impl Manager {
             }
         }
         Ok(outcome)
+    }
+}
+
+/// Deletes what a removed download left on disk.
+fn delete_files(rec: &DownloadRecord, delete_file: bool) {
+    let done = rec.status == Status::Completed;
+    match rec.kind {
+        Kind::File => {
+            if !done || delete_file {
+                let _ = std::fs::remove_file(rec.part_path());
+            }
+        }
+        Kind::Video => {
+            for p in rec.video_partials() {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    if delete_file && done {
+        let _ = std::fs::remove_file(rec.target_path());
     }
 }
 

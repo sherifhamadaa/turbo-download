@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -118,6 +118,9 @@ pub struct DownloadRecord {
     pub segments: Vec<SegmentState>,
     #[serde(default)]
     pub video_format: Option<String>,
+    /// Output file name yt-dlp reports before the download starts. Used to find partial files.
+    #[serde(default)]
+    pub planned_name: Option<String>,
     pub created_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
 }
@@ -128,6 +131,28 @@ impl DownloadRecord {
     }
     pub fn part_path(&self) -> PathBuf {
         self.save_dir.join(format!("{}.tdpart", self.file_name))
+    }
+    /// Files yt-dlp leaves behind for an unfinished video (`*.part`, `*.ytdl`, `*.temp`).
+    pub fn video_partials(&self) -> Vec<PathBuf> {
+        let Some(stem) = self
+            .planned_name
+            .as_deref()
+            .and_then(|n| Path::new(n).file_stem())
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+        else {
+            return Vec::new();
+        };
+        let prefix = format!("{stem}.");
+        let Ok(dir) = std::fs::read_dir(&self.save_dir) else { return Vec::new() };
+        dir.filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name().to_str().is_some_and(|n| {
+                    n.starts_with(&prefix) && (n.contains(".part") || n.ends_with(".ytdl") || n.contains(".temp"))
+                })
+            })
+            .map(|e| e.path())
+            .collect()
     }
 }
 
